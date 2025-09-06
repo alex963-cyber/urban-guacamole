@@ -1,0 +1,211 @@
+﻿
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>18+ столбцов с голосовым вводом 🎤</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    body { font-family: system-ui, sans-serif; margin:16px; }
+    h1 { margin-bottom:8px; text-align:center; }
+    .grid { display:flex; overflow-x:auto; scroll-snap-type:x mandatory; }
+    .col { flex:0 0 90%; max-width:90%; border:1px solid #ddd; border-radius:8px;
+           padding:12px; background:#fafafa; margin-right:12px; scroll-snap-align:start; }
+    .col header { display:flex; justify-content:space-between; align-items:center;
+                  margin-bottom:8px; gap:6px; flex-wrap:wrap; }
+    table { width:100%; border-collapse: collapse; }
+    th, td { padding:6px; border-bottom:1px solid #f0f0f0; text-align:center; }
+    input[type="number"], input.search { width:100%; box-sizing:border-box; padding:6px; }
+    .sum { display:flex; justify-content:space-between; margin-top:8px; font-weight:600; }
+    .total { margin-top:16px; padding:12px; border:2px solid #000; border-radius:8px;
+             font-size:18px; font-weight:700; display:flex; justify-content:space-between; align-items:center; }
+    .row-actions { white-space: nowrap; }
+    .mic-btn { margin-left:4px; cursor:pointer; }
+    .muted { color:#666; font-size:12px; text-align:center; margin-bottom:12px; }
+  </style>
+</head>
+<body>
+<h1>18+ столбцов с голосовым вводом 🎤</h1>
+<p class="muted">Вводи <b>Цену</b> и <b>Вес</b>; <i>Сумма</i> считается автоматически и сохраняется. 🎤 Нажми кнопку микрофона, чтобы голосом вводить цифры.</p>
+
+<div class="grid" id="grid"></div>
+
+<div class="total">
+  <span>ИТОГО по всем столбцам:</span>
+  <span id="grandTotal">0.000</span>
+</div>
+
+<script>
+const fmt = n => isFinite(n) ? n.toFixed(3) : '0.000';
+const parse = v => { if(typeof v==='string') v=v.replace(',','.'); const x=parseFloat(v); return isFinite(x)?x:0; }
+
+const grid = document.getElementById('grid');
+const colNames = Array.from({length:16},(_,i)=>`Столбец ${i+1}`).concat(['Чай','Кофе']);
+
+function createColumn(idx){
+  const col=document.createElement('section');
+  col.className='col';
+  col.dataset.col=idx;
+  col.innerHTML=`
+    <header>
+      <h2>${colNames[idx]}</h2>
+      <input type="text" class="search" placeholder="Поиск…">
+      <div>
+        <button type="button" data-action="addRow">+ строка</button>
+        <button type="button" data-action="clearCol">Очистить</button>
+      </div>
+    </header>
+    <table>
+      <thead>
+        <tr><th style="width:10%">№</th><th style="width:25%">Цена</th><th style="width:25%">Вес</th><th style="width:20%">Сумма</th><th></th></tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+    <div class="sum"><span>Итого столбца:</span><span class="colTotal">0.000</span></div>`;
+
+  for(let i=0;i<23;i++) addRow(col);
+
+  col.querySelector('.search').addEventListener('input', e=>{
+    const filter=e.target.value.toLowerCase();
+    col.querySelectorAll('tbody tr').forEach(tr=>{
+      const num=tr.querySelector('.row-num').textContent.toLowerCase();
+      const p=tr.querySelectorAll('input')[0].value.toLowerCase();
+      const w=tr.querySelectorAll('input')[1].value.toLowerCase();
+      tr.style.display=(num.includes(filter) || p.includes(filter) || w.includes(filter))?'':'none';
+    });
+  });
+
+  return col;
+}
+
+function addRow(colEl,p='',w=''){
+  const tbody=colEl.querySelector('tbody');
+  const tr=document.createElement('tr');
+  tr.innerHTML=`<td class="row-num"></td>
+                <td>
+                  <input type="number" step="0.01" min="0" placeholder="цена" value="${p}">
+                  <button type="button" class="mic-btn" data-field="p">🎤</button>
+                </td>
+                <td>
+                  <input type="number" step="0.001" min="0" placeholder="кг/шт" value="${w}">
+                  <button type="button" class="mic-btn" data-field="w">🎤</button>
+                </td>
+                <td class="cell-sum">0.000</td>
+                <td class="row-actions"><button type="button" data-action="delRow">×</button></td>`;
+  tbody.appendChild(tr);
+  bindRow(tr,colEl);
+  bindMic(tr);
+  updateRowNumbers(colEl);
+}
+
+function bindRow(tr,colEl){
+  const [pInput,wInput]=tr.querySelectorAll('input[type="number"]');
+  const cellSum=tr.querySelector('.cell-sum');
+  function recalcRow(){
+    const p=parse(pInput.value), w=parse(wInput.value);
+    cellSum.textContent=fmt(p*w);
+    recalcColumn(colEl);
+  }
+  recalcRow();
+  pInput.addEventListener('input',()=>{ recalcRow(); saveData(); });
+  wInput.addEventListener('input',()=>{ recalcRow(); saveData(); });
+}
+
+function bindMic(tr){
+  const btns = tr.querySelectorAll('.mic-btn');
+  btns.forEach(btn=>{
+    btn.addEventListener('click', ()=>{
+      const field = btn.dataset.field;
+      const input = tr.querySelector(`input[placeholder="${field==='p'?'цена':'кг/шт'}"]`);
+      startRecognition(input);
+    });
+  });
+}
+
+function startRecognition(input){
+  if(!('webkitSpeechRecognition' in window || 'SpeechRecognition' in window)){
+    alert('Ваш браузер не поддерживает голосовой ввод');
+    return;
+  }
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const recognition = new SpeechRecognition();
+  recognition.lang = 'ru-RU';
+  recognition.interimResults = false;
+  recognition.maxAlternatives = 1;
+  recognition.start();
+  recognition.onresult = e => {
+    const val = e.results[0][0].transcript.replace(/\D/g,'');
+    input.value = val;
+    input.dispatchEvent(new Event('input'));
+  };
+  recognition.onerror = e => console.log('Ошибка распознавания: ', e.error);
+}
+
+function updateRowNumbers(colEl){
+  [...colEl.querySelectorAll('tbody tr')].forEach((tr,i)=>{
+    tr.querySelector('.row-num').textContent = i+1;
+  });
+}
+
+function recalcColumn(colEl){
+  const sums=[...colEl.querySelectorAll('.cell-sum')].map(td=>parse(td.textContent));
+  colEl.querySelector('.colTotal').textContent=fmt(sums.reduce((a,b)=>a+b,0));
+  recalcGrand();
+}
+
+function recalcGrand(){
+  const totals=[...document.querySelectorAll('.colTotal')].map(el=>parse(el.textContent));
+  document.getElementById('grandTotal').textContent=fmt(totals.reduce((a,b)=>a+b,0));
+}
+
+grid.addEventListener('click',e=>{
+  const btn=e.target.closest('button'); if(!btn) return;
+  const colEl=e.target.closest('.col'); const action=btn.dataset.action;
+  if(action==='delRow'){
+    btn.closest('tr').remove();
+    if(!colEl.querySelector('tbody tr')) for(let i=0;i<23;i++) addRow(colEl);
+    updateRowNumbers(colEl);
+    recalcColumn(colEl);
+    saveData();
+  }
+  else if(action==='clearCol'){
+    colEl.querySelectorAll('tbody tr').forEach(tr=>tr.remove());
+    for(let i=0;i<23;i++) addRow(colEl);
+    recalcColumn(colEl);
+    saveData();
+  }
+  else if(action==='addRow'){
+    addRow(colEl);
+    saveData();
+  }
+  updateRowNumbers(colEl);
+});
+
+function saveData(){
+  const data=[];
+  [...grid.children].forEach(col=>{
+    const rows=[...col.querySelectorAll('tbody tr')].map(tr=>{
+      const [p,w]=tr.querySelectorAll('input'); return {p:p.value,w:w.value};
+    });
+    data.push(rows);
+  });
+  localStorage.setItem('checkData18',JSON.stringify(data));
+}
+
+function loadData(){
+  const data=JSON.parse(localStorage.getItem('checkData18')||'[]');
+  if(data.length===0) return;
+  [...grid.children].forEach((col,i)=>{
+    col.querySelectorAll('tbody tr').forEach(tr=>tr.remove());
+    if(data[i]) data[i].forEach(row=>addRow(col,row.p,row.w));
+    updateRowNumbers(col);
+    recalcColumn(col);
+  });
+  recalcGrand();
+}
+
+for(let i=0;i<18;i++) grid.appendChild(createColumn(i));
+loadData();
+</script>
+</body>
+</html>
